@@ -3,6 +3,8 @@ package com.teclingo.app
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
+import android.text.InputType
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -28,6 +30,14 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
+    private lateinit var sourceSpinner: Spinner
+    private lateinit var targetSpinner: Spinner
+
+    // Mantiene los selectores al día si los idiomas se invierten desde el teclado.
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        sourceSpinner.setSelection(LANGUAGES.indexOfFirst { it.first == Prefs.source(this) }.coerceAtLeast(0))
+        targetSpinner.setSelection(LANGUAGES.indexOfFirst { it.first == Prefs.target(this) }.coerceAtLeast(0))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,9 +62,12 @@ class MainActivity : Activity() {
 
         content.addView(text("3. Idiomas", 17f, bold = true, top = 16))
         content.addView(text("Escribo en:", 14f))
-        content.addView(languageSpinner(Prefs.source(this)) { Prefs.setSource(this, it) })
+        sourceSpinner = languageSpinner(Prefs.source(this)) { Prefs.setSource(this, it) }
+        content.addView(sourceSpinner)
         content.addView(text("Traducir a:", 14f, top = 8))
-        content.addView(languageSpinner(Prefs.target(this)) { Prefs.setTarget(this, it) })
+        targetSpinner = languageSpinner(Prefs.target(this)) { Prefs.setTarget(this, it) }
+        content.addView(targetSpinner)
+        Prefs.observe(this, prefsListener)
 
         content.addView(button("Descargar idiomas (para usar sin internet)") { downloadModels() })
         status = text("", 14f, top = 8)
@@ -63,9 +76,23 @@ class MainActivity : Activity() {
         content.addView(text("4. Pruébalo aquí", 17f, bold = true, top = 16))
         content.addView(EditText(this).apply {
             hint = "Escribe una frase…"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 3
             gravity = android.view.Gravity.TOP
         })
+        content.addView(EditText(this).apply {
+            hint = "Campo de contraseña (no se traduce)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        })
+
+        content.addView(text("Privacidad", 17f, bold = true, top = 16))
+        content.addView(text(
+            "La traducción se hace en tu teléfono: Teclingo no envía ni guarda lo que escribes, " +
+                "y no lee las contraseñas. El componente de traducción de Google (ML Kit) envía " +
+                "a Google datos técnicos de diagnóstico, como el modelo del teléfono y los idiomas elegidos.",
+            14f,
+        ))
 
         val scroll = ScrollView(this).apply { addView(content) }
         // En Android 15+ la app ocupa toda la pantalla: evitamos las barras del sistema y el teclado.

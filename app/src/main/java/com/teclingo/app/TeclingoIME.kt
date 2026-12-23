@@ -7,15 +7,19 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.TextView
 
 class TeclingoIME : InputMethodService() {
@@ -34,10 +38,14 @@ class TeclingoIME : InputMethodService() {
 
         val LETTER_ROWS = listOf("qwertyuiop", "asdfghjklñ", "zxcvbnm")
         val SYMBOL_ROWS = listOf("1234567890", "-/:;()$&@\"", ".,?!'¿¡")
+        val MORE_SYMBOL_ROWS = listOf("%+=#_*\\|~^", "<>[]{}€£¥°", "•…«»·—`")
 
-        /** Caracteres que se escriben al mantener pulsada una tecla. */
-        val ACCENTS = mapOf('a' to 'á', 'e' to 'é', 'i' to 'í', 'o' to 'ó', 'u' to 'ú')
+        /** Variantes que se escriben al mantener pulsada una tecla. */
+        val ACCENTS = mapOf('a' to "á", 'e' to "é", 'i' to "í", 'o' to "ó", 'u' to "úü")
     }
+
+    /** OFF: minúsculas. ONCE: mayúscula solo en la siguiente letra. LOCKED: bloqueo. */
+    private enum class Shift { OFF, ONCE, LOCKED }
 
     private val handler = Handler(Looper.getMainLooper())
     private val engine: TranslatorEngine = MlKitTranslatorEngine()
@@ -46,8 +54,16 @@ class TeclingoIME : InputMethodService() {
     private lateinit var replaceButton: TextView
     private lateinit var keysContainer: LinearLayout
 
-    private var shift = false
+    private lateinit var swapButton: TextView
+
+    private var shift = Shift.OFF
+    private var lastShiftTap = 0L
     private var symbols = false
+    private var moreSymbols = false
+
+    private val letterKeys = mutableListOf<Pair<TextView, Char>>()
+    private var shiftKey: TextView? = null
+    private var popup: PopupWindow? = null
 
     private var requestId = 0
     private var pendingSource: String? = null
@@ -98,6 +114,21 @@ class TeclingoIME : InputMethodService() {
             visibility = View.GONE
             setOnClickListener { replaceWithTranslation() }
         }
+        swapButton = TextView(this).apply {
+            setTextColor(TEXT)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(KEY)
+            contentDescription = "Invertir idiomas"
+            setOnClickListener {
+                haptic(it)
+                swapLanguages()
+            }
+        }
+        bar.addView(swapButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = dp(8) })
         bar.addView(suggestion, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(replaceButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -113,10 +144,14 @@ class TeclingoIME : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        shift = false
+        shift = Shift.OFF
         symbols = false
+        moreSymbols = false
         lastReplaced = null
-        if (::keysContainer.isInitialized) buildKeys()
+        if (::keysContainer.isInitialized) {
+            buildKeys()
+            updateAutoShift()
+        }
         clearSuggestion()
     }
 
@@ -125,11 +160,13 @@ class TeclingoIME : InputMethodService() {
         candidatesStart: Int, candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        updateAutoShift()
         scheduleTranslate()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         handler.removeCallbacks(translateRunnable)
+        popup?.dismiss()
         super.onFinishInputView(finishingInput)
     }
 
@@ -246,6 +283,12 @@ class TeclingoIME : InputMethodService() {
         clearSuggestion()
     }
 
+    private fun swapLanguages() {
+        Prefs.swap(this)
+        clearSuggestion()
+        scheduleTranslate()
+    }
+
     private fun clearSuggestion() {
         if (!::suggestion.isInitialized) return
         requestId++ // invalida peticiones en curso
@@ -256,11 +299,12 @@ class TeclingoIME : InputMethodService() {
     }
 
     private fun showHint() {
+        swapButton.text = "${Prefs.source(this).uppercase()} ⇄ ${Prefs.target(this).uppercase()}"
         suggestion.setTextColor(HINT)
         suggestion.text = if (isPasswordField()) {
             "Traducción desactivada en contraseñas"
         } else {
-            "Escribe y verás la traducción aquí  (${Prefs.source(this).uppercase()} → ${Prefs.target(this).uppercase()})"
+            "Escribe y verás la traducción aquí"
         }
     }
 
@@ -272,25 +316,41 @@ class TeclingoIME : InputMethodService() {
     // ───────────────────────── Teclado ─────────────────────────
 
     private fun buildKeys() {
+        popup?.dismiss()
         keysContainer.removeAllViews()
-        val rows = if (symbols) SYMBOL_ROWS else LETTER_ROWS
+        letterKeys.clear()
+        shiftKey = null
+        val rows = when {
+            !symbols -> LETTER_ROWS
+            moreSymbols -> MORE_SYMBOL_ROWS
+            else -> SYMBOL_ROWS
+        }
 
         keysContainer.addView(row(rows[0].map { charKey(it) }))
         keysContainer.addView(row(rows[1].map { charKey(it) }))
 
         val third = mutableListOf<View>()
-        if (!symbols) third += specialKey(if (shift) "⬆" else "⇧", 1.5f) { toggleShift() }
+        third += if (symbols) {
+            specialKey(if (moreSymbols) "123" else "=\\<", 1.5f) { moreSymbols = !moreSymbols; buildKeys() }
+        } else {
+            specialKey("⇧", 1.5f) { tapShift() }.also { shiftKey = it }
+        }
         third += rows[2].map { charKey(it) }
         third += backspaceKey()
         keysContainer.addView(row(third))
 
         keysContainer.addView(row(listOf(
-            specialKey(if (symbols) "ABC" else "?123", 1.5f) { symbols = !symbols; buildKeys() },
+            specialKey(if (symbols) "ABC" else "?123", 1.5f) {
+                symbols = !symbols
+                moreSymbols = false
+                buildKeys()
+            },
             charKey(','),
             specialKey("espacio", 5f) { commit(" ") },
             charKey('.'),
             enterKey(),
         )))
+        refreshShift()
     }
 
     private fun row(keys: List<View>) = LinearLayout(this).apply {
@@ -309,28 +369,63 @@ class TeclingoIME : InputMethodService() {
             gravity = Gravity.CENTER
             background = rounded(color)
             layoutParams = keyParams(weight)
+            // Vibra al tocar; devolver false deja que el clic siga su curso.
+            setOnTouchListener { v, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) haptic(v)
+                false
+            }
         }
 
-    private fun charKey(c: Char): View {
-        val upper = shift && !symbols
-        val shown = if (upper) c.uppercaseChar() else c
-        return baseKey(shown.toString(), 1f, KEY).apply {
-            setOnClickListener { typeChar(shown) }
-            ACCENTS[c]?.let { accented ->
+    /** Respeta el ajuste de vibración del sistema y no necesita permisos. */
+    private fun haptic(v: View) {
+        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    private fun charKey(c: Char): View =
+        baseKey(c.toString(), 1f, KEY).apply {
+            if (!symbols && c.isLetter()) letterKeys += this to c
+            setOnClickListener { typeChar(cased(c)) }
+            ACCENTS[c]?.let { variants ->
                 setOnLongClickListener {
-                    typeChar(if (upper) accented.uppercaseChar() else accented)
+                    if (variants.length == 1) typeChar(cased(variants[0])) else showVariants(this, variants)
                     true
                 }
             }
         }
-    }
+
+    private fun cased(c: Char) = if (!symbols && shift != Shift.OFF) c.uppercaseChar() else c
 
     private fun typeChar(c: Char) {
         commit(c.toString())
-        if (shift) { shift = false; buildKeys() }
+        if (shift == Shift.ONCE) {
+            shift = Shift.OFF
+            refreshShift()
+        }
     }
 
-    private fun specialKey(label: String, weight: Float, onClick: () -> Unit): View =
+    /** Muestra sobre la tecla las variantes (p. ej. ú y ü) para elegir una. */
+    private fun showVariants(anchor: View, variants: String) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(KEY_SPECIAL)
+        }
+        val window = PopupWindow(
+            box, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        variants.forEach { variant ->
+            val key = baseKey(cased(variant).toString(), 1f, ACCENT)
+            key.setOnClickListener {
+                typeChar(cased(variant))
+                window.dismiss()
+            }
+            box.addView(key, LinearLayout.LayoutParams(dp(44), dp(46)).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+        }
+        window.isOutsideTouchable = true
+        window.isClippingEnabled = false
+        window.showAsDropDown(anchor, -dp(25), -anchor.height - dp(56))
+        popup = window
+    }
+
+    private fun specialKey(label: String, weight: Float, onClick: () -> Unit): TextView =
         baseKey(label, weight, KEY_SPECIAL).apply {
             textSize = 15f
             setOnClickListener { onClick() }
@@ -352,6 +447,7 @@ class TeclingoIME : InputMethodService() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
+                    haptic(v)
                     sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
                     handler.postDelayed(repeat, 400)
                 }
@@ -364,9 +460,38 @@ class TeclingoIME : InputMethodService() {
         }
     }
 
-    private fun toggleShift() {
-        shift = !shift
-        buildKeys()
+    /** Un toque: mayúscula para una letra. Doble toque: bloqueo de mayúsculas. */
+    private fun tapShift() {
+        val now = SystemClock.uptimeMillis()
+        val doubleTap = now - lastShiftTap < ViewConfiguration.getDoubleTapTimeout()
+        lastShiftTap = now
+        shift = when {
+            shift == Shift.LOCKED -> Shift.OFF
+            doubleTap -> Shift.LOCKED
+            shift == Shift.OFF -> Shift.ONCE
+            else -> Shift.OFF
+        }
+        refreshShift()
+    }
+
+    /** Mayúscula al empezar una frase, si el campo de texto la pide. */
+    private fun updateAutoShift() {
+        if (shift == Shift.LOCKED) return
+        val type = currentInputEditorInfo?.inputType ?: return
+        val caps = type != InputType.TYPE_NULL &&
+            (currentInputConnection?.getCursorCapsMode(type) ?: 0) != 0
+        shift = if (caps) Shift.ONCE else Shift.OFF
+        refreshShift()
+    }
+
+    // Solo cambiamos las etiquetas: reconstruir las teclas cortaría el borrado continuo.
+    private fun refreshShift() {
+        letterKeys.forEach { (key, c) -> key.text = cased(c).toString() }
+        shiftKey?.apply {
+            text = if (shift == Shift.LOCKED) "⇪" else "⇧"
+            textSize = 20f
+            background = rounded(if (shift == Shift.OFF) KEY_SPECIAL else ACCENT)
+        }
     }
 
     private fun commit(text: String) {
