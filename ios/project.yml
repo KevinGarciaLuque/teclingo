@@ -1,0 +1,70 @@
+name: Teclingo
+
+options:
+  bundleIdPrefix: com.teclingo
+  deploymentTarget:
+    iOS: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Pon aquí tu Team ID de Apple Developer (o elígelo en Xcode > Signing & Capabilities)
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  Teclingo:
+    type: application
+    platform: iOS
+    sources:
+      - Teclingo
+      - Shared
+    dependencies:
+      - target: TeclingoKeyboard
+    entitlements:
+      path: Teclingo/Teclingo.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.teclingo.app
+    info:
+      path: Teclingo/Info.plist
+      properties:
+        CFBundleDisplayName: Teclingo
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.teclingo.app
+        TARGETED_DEVICE_FAMILY: "1"
+
+  TeclingoKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - TeclingoKeyboard
+      - Shared
+    entitlements:
+      path: TeclingoKeyboard/TeclingoKeyboard.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.teclingo.app
+    info:
+      path: TeclingoKeyboard/Info.plist
+      properties:
+        CFBundleDisplayName: Teclingo
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: es-ES
+            # Necesario para traducir con internet
+            RequestsOpenAccess: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.teclingo.app.keyboard
+        TARGETED_DEVICE_FAMILY: "1"

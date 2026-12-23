@@ -1,0 +1,10 @@
+*.xcodeproj
+xcuserdata/
+DerivedData/
+build/
+.DS_Store
+# Generados por XcodeGen
+Teclingo/Info.plist
+Teclingo/Teclingo.entitlements
+TeclingoKeyboard/Info.plist
+TeclingoKeyboard/TeclingoKeyboard.entitlements
