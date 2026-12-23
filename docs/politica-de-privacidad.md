@@ -8,6 +8,8 @@ Teclingo es un teclado para Android que traduce lo que escribes.
 
 - Para traducir, lee hasta 500 caracteres anteriores al cursor en el campo donde estás escribiendo.
 - La traducción se hace en tu teléfono con Google ML Kit. El texto no se envía a ningún servidor.
+- Para traducir un mensaje recibido, lee el portapapeles solo cuando tocas el botón 📋.
+- Si seleccionas texto en otra app y eliges Teclingo, traduce ese texto.
 - El texto no se guarda ni se registra.
 - En los campos de contraseña la traducción está desactivada y el texto no se lee.
 

@@ -1,5 +1,7 @@
 package com.teclingo.app
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -31,6 +33,7 @@ class TeclingoIME : InputMethodService() {
         const val CONTEXT_CHARS = 500
         const val DEBOUNCE_MS = 350L
         const val MIN_CHARS = 2
+        const val CLIPBOARD_CHARS = 1000
 
         val BG = Color.parseColor("#17161C")
         val BAR = Color.parseColor("#222129")
@@ -134,6 +137,21 @@ class TeclingoIME : InputMethodService() {
             }
         }
         bar.addView(swapButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = dp(8) })
+        val pasteButton = TextView(this).apply {
+            text = "📋"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = pressable(rounded(KEY, 18))
+            contentDescription = "Traducir el texto copiado"
+            setOnClickListener {
+                haptic(it)
+                translateClipboard()
+            }
+        }
+        bar.addView(pasteButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { marginEnd = dp(8) })
         bar.addView(suggestion, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -292,6 +310,47 @@ class TeclingoIME : InputMethodService() {
         clearSuggestion()
     }
 
+    /**
+     * Traduce un mensaje recibido que el usuario copió, en sentido inverso (p. ej. EN → ES).
+     * El portapapeles solo se lee al tocar el botón.
+     */
+    private fun translateClipboard() {
+        handler.removeCallbacks(translateRunnable)
+        clearSuggestion()
+        if (isPasswordField()) return
+
+        val clip = getSystemService(ClipboardManager::class.java).primaryClip
+        // Los gestores de contraseñas marcan lo que copian como sensible: no se muestra.
+        val sensitive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
+        val text = if (sensitive || clip == null || clip.itemCount == 0) "" else {
+            clip.getItemAt(0).text?.toString().orEmpty().trim().take(CLIPBOARD_CHARS)
+        }
+        if (text.isEmpty()) {
+            setStatus("Copia primero un mensaje y vuelve a tocar 📋")
+            return
+        }
+
+        val myId = ++requestId
+        setStatus("Traduciendo…")
+        engine.translate(
+            text = text,
+            source = Prefs.target(this),
+            target = Prefs.source(this),
+            onModelDownloading = {},
+            onResult = { result ->
+                if (myId == requestId) result.fold(
+                    onSuccess = {
+                        suggestion.maxLines = 6
+                        suggestion.setTextColor(TEXT)
+                        suggestion.text = it
+                    },
+                    onFailure = { setStatus("No se pudo traducir: descarga los idiomas desde la app") },
+                )
+            },
+        )
+    }
+
     private fun swapLanguages() {
         Prefs.swap(this)
         clearSuggestion()
@@ -304,6 +363,7 @@ class TeclingoIME : InputMethodService() {
         pendingSource = null
         pendingTranslation = null
         replaceButton.visibility = View.GONE
+        suggestion.maxLines = 2
         showHint()
     }
 
