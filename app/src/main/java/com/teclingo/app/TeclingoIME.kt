@@ -1,8 +1,11 @@
 package com.teclingo.app
 
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -29,12 +32,14 @@ class TeclingoIME : InputMethodService() {
         const val DEBOUNCE_MS = 350L
         const val MIN_CHARS = 2
 
-        val BG = Color.parseColor("#1E1E22")
-        val KEY = Color.parseColor("#3A3A42")
-        val KEY_SPECIAL = Color.parseColor("#2A2A30")
+        val BG = Color.parseColor("#17161C")
+        val BAR = Color.parseColor("#222129")
+        val KEY = Color.parseColor("#3B3945")
+        val KEY_SPECIAL = Color.parseColor("#2A2933")
+        val KEY_SHADOW = Color.parseColor("#0B0A0E")
         val ACCENT = Color.parseColor("#FF6B1A")
-        val TEXT = Color.WHITE
-        val HINT = Color.parseColor("#9A9AA5")
+        val TEXT = Color.parseColor("#F6F5FA")
+        val HINT = Color.parseColor("#9D9AAB")
 
         val LETTER_ROWS = listOf("qwertyuiop", "asdfghjklñ", "zxcvbnm")
         val SYMBOL_ROWS = listOf("1234567890", "-/:;()$&@\"", ".,?!'¿¡")
@@ -93,7 +98,8 @@ class TeclingoIME : InputMethodService() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(4), dp(4), dp(6))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = rounded(BAR, 14)
         }
         suggestion = TextView(this).apply {
             setTextColor(HINT)
@@ -110,7 +116,7 @@ class TeclingoIME : InputMethodService() {
             textSize = 14f
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = rounded(ACCENT)
+            background = pressable(rounded(ACCENT, 18))
             visibility = View.GONE
             setOnClickListener { replaceWithTranslation() }
         }
@@ -118,8 +124,9 @@ class TeclingoIME : InputMethodService() {
             setTextColor(TEXT)
             textSize = 12f
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = rounded(KEY)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = pressable(rounded(KEY, 18))
             contentDescription = "Invertir idiomas"
             setOnClickListener {
                 haptic(it)
@@ -132,7 +139,9 @@ class TeclingoIME : InputMethodService() {
         bar.addView(suggestion, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(replaceButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        root.addView(bar)
+        root.addView(bar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(dp(2), dp(2), dp(2), dp(4)) })
 
         keysContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(keysContainer)
@@ -346,7 +355,11 @@ class TeclingoIME : InputMethodService() {
                 buildKeys()
             },
             charKey(','),
-            specialKey("espacio", 5f) { commit(" ") },
+            specialKey("espacio", 5f) { commit(" ") }.apply {
+                background = keyBackground(KEY)
+                setTextColor(HINT)
+                textSize = 13f
+            },
             charKey('.'),
             enterKey(),
         )))
@@ -359,15 +372,15 @@ class TeclingoIME : InputMethodService() {
     }
 
     private fun keyParams(weight: Float) =
-        LinearLayout.LayoutParams(0, dp(46), weight).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) }
+        LinearLayout.LayoutParams(0, dp(48), weight).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) }
 
     private fun baseKey(label: String, weight: Float, color: Int): TextView =
         TextView(this).apply {
             text = label
             setTextColor(TEXT)
-            textSize = 20f
+            textSize = 21f
             gravity = Gravity.CENTER
-            background = rounded(color)
+            background = keyBackground(color)
             layoutParams = keyParams(weight)
             // Vibra al tocar; devolver false deja que el clic siga su curso.
             setOnTouchListener { v, event ->
@@ -407,7 +420,7 @@ class TeclingoIME : InputMethodService() {
     private fun showVariants(anchor: View, variants: String) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = rounded(KEY_SPECIAL)
+            background = rounded(BAR, 12)
         }
         val window = PopupWindow(
             box, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -490,7 +503,7 @@ class TeclingoIME : InputMethodService() {
         shiftKey?.apply {
             text = if (shift == Shift.LOCKED) "⇪" else "⇧"
             textSize = 20f
-            background = rounded(if (shift == Shift.OFF) KEY_SPECIAL else ACCENT)
+            background = keyBackground(if (shift == Shift.OFF) KEY_SPECIAL else ACCENT)
         }
     }
 
@@ -513,10 +526,21 @@ class TeclingoIME : InputMethodService() {
 
     // ───────────────────────── Utilidades ─────────────────────────
 
-    private fun rounded(color: Int) = GradientDrawable().apply {
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
         setColor(color)
-        cornerRadius = dp(8).toFloat()
+        cornerRadius = dp(radius).toFloat()
     }
+
+    private fun pressable(face: android.graphics.drawable.Drawable) =
+        RippleDrawable(ColorStateList.valueOf(Color.parseColor("#40FFFFFF")), face, null)
+
+    /** Tecla con una sombra fina debajo y respuesta visual al pulsar. */
+    private fun keyBackground(color: Int) = pressable(
+        LayerDrawable(arrayOf(rounded(KEY_SHADOW, 9), rounded(color, 9))).apply {
+            setLayerInset(0, 0, dp(2), 0, 0)
+            setLayerInset(1, 0, 0, 0, dp(2))
+        }
+    )
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 }

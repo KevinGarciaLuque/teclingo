@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="icon_background">#FF6B1A</color>
+    <color name="page_background">#F4F3F7</color>
 </resources>
